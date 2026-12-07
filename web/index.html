@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <meta name="description" content="AntRSS · 支持微信公众号文章的多平台 RSS 阅读器">
+  <meta name="theme-color" content="#5B6CFF">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="AntRSS">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>AntRSS · RSS 阅读器</title>
+  <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #F7F8FA;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    }
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      color: #5B6CFF;
+    }
+    #loading .logo {
+      width: 62px;
+      height: 62px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #5B6CFF, #7C5CFF);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 10px 30px rgba(91, 108, 255, .28);
+    }
+    #loading .logo svg { width: 32px; height: 32px; fill: #fff; }
+    #loading .text { font-size: 13px; color: #8891A5; letter-spacing: .5px; }
+    @media (prefers-color-scheme: dark) {
+      html, body { background: #111318; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="logo">
+      <svg viewBox="0 0 24 24"><path d="M6.18 17.82a1.64 1.64 0 1 1 0-3.27 1.64 1.64 0 0 1 0 3.27M4 10.9v3.06a6.04 6.04 0 0 1 6.04 6.04h3.06A9.1 9.1 0 0 0 4 10.9m0-6.9v3.05a12.95 12.95 0 0 1 12.95 12.95H20A16 16 0 0 0 4 4"/></svg>
+    </div>
+    <div class="text">正在加载 AntRSS…</div>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('loading');
+      if (el) el.parentNode.removeChild(el);
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
