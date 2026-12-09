@@ -78,6 +78,101 @@ class _ReaderViewState extends State<ReaderView> {
 
   bool get _bookmarked => store.isBookmarked(_doc.url);
 
+  /// 点击正文图片时以可缩放的大图预览。
+  Future<void> _openImagePreview(ImageMetadata image) async {
+    final sources = image.sources;
+    final url = sources.isEmpty ? '' : sources.first.url;
+    if (url.isEmpty) return;
+    final size = MediaQuery.sizeOf(context);
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.9),
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(20),
+          child: SizedBox(
+            width: size.width * 0.92,
+            height: size.height * 0.86,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: InteractiveViewer(
+                    minScale: 0.8,
+                    maxScale: 5,
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.contain,
+                      loadingBuilder: (context, child, progress) {
+                        if (progress == null) return child;
+                        return const Center(
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        );
+                      },
+                      errorBuilder: (context, error, stackTrace) => Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surface,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.broken_image_outlined,
+                                size: 32,
+                                color: theme.colorScheme.error,
+                              ),
+                              const SizedBox(height: 8),
+                              Text('图片加载失败', style: theme.textTheme.bodyMedium),
+                              if (image.alt != null &&
+                                  image.alt!.trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  image.alt!.trim(),
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              TextButton(
+                                onPressed: () => openExternal(url),
+                                child: const Text('在浏览器打开'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: IconButton.filledTonal(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _handleBookmark() async {
     if (_bookmarked) {
       store.deleteBookmark(_doc.url);
@@ -363,150 +458,154 @@ class _ReaderViewState extends State<ReaderView> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 760),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _doc.title,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          height: 1.4,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          SourceAvatar(
-                            name: _doc.sourceName.isEmpty
-                                ? hostLabel(_doc.url)
-                                : _doc.sourceName,
-                            size: 26,
-                            isWechat: _doc.isWechat,
+                  child: SelectionArea(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _doc.title,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            height: 1.4,
+                            letterSpacing: -0.3,
                           ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              [
-                                if (_doc.sourceName.isNotEmpty) _doc.sourceName,
-                                if (_doc.author.isNotEmpty) _doc.author,
-                                if (_doc.publishedAt != null)
-                                  formatDateTime(_doc.publishedAt),
-                              ].join(' · '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Divider(
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
-                      ),
-                      const SizedBox(height: 16),
-                      HtmlWidget(
-                        html,
-                        key: ValueKey('${_doc.id}_${_fontSize.round()}'),
-                        textStyle: theme.textTheme.bodyLarge?.copyWith(
-                          fontSize: _fontSize,
-                          height: 1.85,
-                          color: scheme.onSurface.withValues(alpha: 0.92),
                         ),
-                        onTapUrl: (url) async {
-                          await openExternal(url);
-                          return true;
-                        },
-                        customStylesBuilder: (element) {
-                          switch (element.localName) {
-                            case 'img':
-                              return {'max-width': '100%', 'height': 'auto'};
-                            case 'a':
-                              return {
-                                'color': _hexPrimary,
-                                'text-decoration': 'none',
-                              };
-                            case 'h1':
-                            case 'h2':
-                            case 'h3':
-                              return {
-                                'font-weight': '700',
-                                'line-height': '1.5',
-                                'margin': '18px 0 8px',
-                              };
-                            case 'p':
-                              return {'margin': '0 0 14px'};
-                            case 'blockquote':
-                              return {
-                                'margin': '14px 0',
-                                'padding': '10px 14px',
-                                'background-color': _hex(
-                                  scheme.surfaceContainerHighest,
-                                ),
-                              };
-                            case 'pre':
-                              return {
-                                'padding': '12px 14px',
-                                'background-color': _hex(
-                                  scheme.surfaceContainerHighest,
-                                ),
-                              };
-                            case 'code':
-                              return {
-                                'background-color': _hex(
-                                  scheme.surfaceContainerHighest,
-                                ),
-                              };
-                            case 'hr':
-                              return {'margin': '20px 0'};
-                            default:
-                              return null;
-                          }
-                        },
-                        customWidgetBuilder: (element) {
-                          final formula = element.attributes['data-formula']
-                              ?.trim();
-                          if (formula == null || formula.isEmpty) return null;
-                          return InlineCustomWidget(
-                            alignment: PlaceholderAlignment.middle,
-                            child: _FormulaView(
-                              formula: formula,
-                              fontSize: _fontSize,
-                              color: scheme.onSurface.withValues(alpha: 0.92),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            SourceAvatar(
+                              name: _doc.sourceName.isEmpty
+                                  ? hostLabel(_doc.url)
+                                  : _doc.sourceName,
+                              size: 26,
+                              isWechat: _doc.isWechat,
                             ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 36),
-                      Divider(
-                        color: scheme.outlineVariant.withValues(alpha: 0.5),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '内容来自网络，版权归原作者所有',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant.withValues(
-                                  alpha: 0.8,
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                [
+                                  if (_doc.sourceName.isNotEmpty)
+                                    _doc.sourceName,
+                                  if (_doc.author.isNotEmpty) _doc.author,
+                                  if (_doc.publishedAt != null)
+                                    formatDateTime(_doc.publishedAt),
+                                ].join(' · '),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Divider(
+                          color: scheme.outlineVariant.withValues(alpha: 0.5),
+                        ),
+                        const SizedBox(height: 16),
+                        HtmlWidget(
+                          html,
+                          key: ValueKey('${_doc.id}_${_fontSize.round()}'),
+                          textStyle: theme.textTheme.bodyLarge?.copyWith(
+                            fontSize: _fontSize,
+                            height: 1.85,
+                            color: scheme.onSurface.withValues(alpha: 0.92),
                           ),
-                          TextButton.icon(
-                            onPressed: () => openExternal(_doc.url),
-                            icon: const Icon(
-                              Icons.open_in_new_rounded,
-                              size: 16,
+                          onTapUrl: (url) async {
+                            await openExternal(url);
+                            return true;
+                          },
+                          onTapImage: _openImagePreview,
+                          customStylesBuilder: (element) {
+                            switch (element.localName) {
+                              case 'img':
+                                return {'max-width': '100%', 'height': 'auto'};
+                              case 'a':
+                                return {
+                                  'color': _hexPrimary,
+                                  'text-decoration': 'none',
+                                };
+                              case 'h1':
+                              case 'h2':
+                              case 'h3':
+                                return {
+                                  'font-weight': '700',
+                                  'line-height': '1.5',
+                                  'margin': '18px 0 8px',
+                                };
+                              case 'p':
+                                return {'margin': '0 0 14px'};
+                              case 'blockquote':
+                                return {
+                                  'margin': '14px 0',
+                                  'padding': '10px 14px',
+                                  'background-color': _hex(
+                                    scheme.surfaceContainerHighest,
+                                  ),
+                                };
+                              case 'pre':
+                                return {
+                                  'padding': '12px 14px',
+                                  'background-color': _hex(
+                                    scheme.surfaceContainerHighest,
+                                  ),
+                                };
+                              case 'code':
+                                return {
+                                  'background-color': _hex(
+                                    scheme.surfaceContainerHighest,
+                                  ),
+                                };
+                              case 'hr':
+                                return {'margin': '20px 0'};
+                              default:
+                                return null;
+                            }
+                          },
+                          customWidgetBuilder: (element) {
+                            final formula = element.attributes['data-formula']
+                                ?.trim();
+                            if (formula == null || formula.isEmpty) return null;
+                            return InlineCustomWidget(
+                              alignment: PlaceholderAlignment.middle,
+                              child: _FormulaView(
+                                formula: formula,
+                                fontSize: _fontSize,
+                                color: scheme.onSurface.withValues(alpha: 0.92),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 36),
+                        Divider(
+                          color: scheme.outlineVariant.withValues(alpha: 0.5),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '内容来自网络，版权归原作者所有',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.8,
+                                  ),
+                                ),
+                              ),
                             ),
-                            label: const Text('查看原文'),
-                          ),
-                        ],
-                      ),
-                    ],
+                            TextButton.icon(
+                              onPressed: () => openExternal(_doc.url),
+                              icon: const Icon(
+                                Icons.open_in_new_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('查看原文'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

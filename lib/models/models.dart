@@ -16,7 +16,10 @@ class FeedSource {
     DateTime? addedAt,
     this.lastFetchedAt,
     this.lastError,
-  }) : addedAt = addedAt ?? DateTime.now();
+    int? updatedAt,
+    this.deletedAt,
+  }) : addedAt = addedAt ?? DateTime.now(),
+       updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
 
   /// 唯一 ID，由订阅地址推导。
   final String id;
@@ -46,6 +49,14 @@ class FeedSource {
   /// 最近一次抓取的错误信息。
   String? lastError;
 
+  /// 最后修改时间（毫秒时间戳），用于多端同步的 LWW 合并。
+  int updatedAt;
+
+  /// 删除墓碑时间；非空表示已删除，等待同步后再清理。
+  int? deletedAt;
+
+  bool get isDeleted => deletedAt != null;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
@@ -57,6 +68,8 @@ class FeedSource {
     'addedAt': addedAt.toIso8601String(),
     'lastFetchedAt': lastFetchedAt?.toIso8601String(),
     'lastError': lastError,
+    'updatedAt': updatedAt,
+    'deletedAt': deletedAt,
   };
 
   factory FeedSource.fromJson(Map<String, dynamic> json) => FeedSource(
@@ -70,6 +83,8 @@ class FeedSource {
     addedAt: DateTime.tryParse((json['addedAt'] as String?) ?? ''),
     lastFetchedAt: DateTime.tryParse((json['lastFetchedAt'] as String?) ?? ''),
     lastError: json['lastError'] as String?,
+    updatedAt: (json['updatedAt'] as num?)?.toInt(),
+    deletedAt: (json['deletedAt'] as num?)?.toInt(),
   );
 
   FeedSource copyWith({String? title, String? category}) => FeedSource(
@@ -83,6 +98,8 @@ class FeedSource {
     addedAt: addedAt,
     lastFetchedAt: lastFetchedAt,
     lastError: lastError,
+    updatedAt: updatedAt,
+    deletedAt: deletedAt,
   );
 }
 
@@ -271,7 +288,9 @@ class BookmarkCategory {
     required this.name,
     this.color = 0xFF5B6CFF,
     this.isDefault = false,
-  });
+    int? updatedAt,
+    this.deletedAt,
+  }) : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
 
   final String id;
   String name;
@@ -282,11 +301,21 @@ class BookmarkCategory {
   /// 默认分类不可删除。
   final bool isDefault;
 
+  /// 最后修改时间（毫秒时间戳），用于多端同步的 LWW 合并。
+  int updatedAt;
+
+  /// 删除墓碑时间；非空表示已删除，等待同步后再清理。
+  int? deletedAt;
+
+  bool get isDeleted => deletedAt != null;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     'color': color,
     'isDefault': isDefault,
+    'updatedAt': updatedAt,
+    'deletedAt': deletedAt,
   };
 
   factory BookmarkCategory.fromJson(Map<String, dynamic> json) =>
@@ -295,7 +324,24 @@ class BookmarkCategory {
         name: (json['name'] as String?) ?? '未命名',
         color: (json['color'] as int?) ?? 0xFF5B6CFF,
         isDefault: (json['isDefault'] as bool?) ?? false,
+        updatedAt: (json['updatedAt'] as num?)?.toInt(),
+        deletedAt: (json['deletedAt'] as num?)?.toInt(),
       );
+
+  BookmarkCategory copyWith({
+    String? name,
+    int? color,
+    int? updatedAt,
+    int? deletedAt,
+    bool clearDeletedAt = false,
+  }) => BookmarkCategory(
+    id: id,
+    name: name ?? this.name,
+    color: color ?? this.color,
+    isDefault: isDefault,
+    updatedAt: updatedAt ?? this.updatedAt,
+    deletedAt: clearDeletedAt ? null : (deletedAt ?? this.deletedAt),
+  );
 }
 
 /// 收藏条目（可分类）。
@@ -311,7 +357,10 @@ class Bookmark {
     this.imageUrl,
     this.categoryId = defaultCategoryId,
     DateTime? savedAt,
-  }) : savedAt = savedAt ?? DateTime.now();
+    int? updatedAt,
+    this.deletedAt,
+  }) : savedAt = savedAt ?? DateTime.now(),
+       updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
 
   static const String defaultCategoryId = 'cat_default';
 
@@ -326,6 +375,14 @@ class Bookmark {
   String categoryId;
   final DateTime savedAt;
 
+  /// 最后修改时间（毫秒时间戳），用于多端同步的 LWW 合并。
+  int updatedAt;
+
+  /// 删除墓碑时间；非空表示已删除，等待同步后再清理。
+  int? deletedAt;
+
+  bool get isDeleted => deletedAt != null;
+
   bool get isWechat => isWechatUrl(url);
 
   Map<String, dynamic> toJson({int maxContentLength = 300000}) => {
@@ -339,6 +396,8 @@ class Bookmark {
     'imageUrl': imageUrl,
     'categoryId': categoryId,
     'savedAt': savedAt.toIso8601String(),
+    'updatedAt': updatedAt,
+    'deletedAt': deletedAt,
   };
 
   factory Bookmark.fromJson(Map<String, dynamic> json) => Bookmark(
@@ -352,6 +411,8 @@ class Bookmark {
     imageUrl: json['imageUrl'] as String?,
     categoryId: (json['categoryId'] as String?) ?? defaultCategoryId,
     savedAt: DateTime.tryParse((json['savedAt'] as String?) ?? ''),
+    updatedAt: (json['updatedAt'] as num?)?.toInt(),
+    deletedAt: (json['deletedAt'] as num?)?.toInt(),
   );
 
   ReaderDoc toDoc() => ReaderDoc(
@@ -367,6 +428,48 @@ class Bookmark {
   );
 }
 
+/// 文章阅读状态（已读 / 星标）。
+///
+/// 只同步轻量状态，不携带正文；跨端以 [articleKey]（规范化链接）为标识，
+/// 因此同一篇文章出现在不同订阅源中也能共享状态。
+class ArticleState {
+  ArticleState({
+    required this.articleKey,
+    this.isRead = false,
+    this.isStarred = false,
+    int? updatedAt,
+  }) : updatedAt = updatedAt ?? DateTime.now().millisecondsSinceEpoch;
+
+  final String articleKey;
+  bool isRead;
+  bool isStarred;
+
+  /// 最后修改时间（毫秒时间戳），用于多端同步的 LWW 合并。
+  int updatedAt;
+
+  Map<String, dynamic> toJson() => {
+    'articleKey': articleKey,
+    'isRead': isRead,
+    'isStarred': isStarred,
+    'updatedAt': updatedAt,
+  };
+
+  factory ArticleState.fromJson(Map<String, dynamic> json) => ArticleState(
+    articleKey: json['articleKey'] as String,
+    isRead: (json['isRead'] as bool?) ?? false,
+    isStarred: (json['isStarred'] as bool?) ?? false,
+    updatedAt: (json['updatedAt'] as num?)?.toInt(),
+  );
+
+  ArticleState copyWith({bool? isRead, bool? isStarred, int? updatedAt}) =>
+      ArticleState(
+        articleKey: articleKey,
+        isRead: isRead ?? this.isRead,
+        isStarred: isStarred ?? this.isStarred,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+}
+
 /// 应用设置。
 class AppSettings {
   const AppSettings({
@@ -377,6 +480,9 @@ class AppSettings {
     this.maxArticlesPerFeed = 120,
     this.refreshOnStart = true,
     this.markReadOnOpen = true,
+    this.updateManifestUrl = '',
+    this.checkUpdatesOnStart = true,
+    this.skippedUpdateVersion = '',
   });
 
   /// CORS 代理前缀，支持 `{url}` 占位符。Web 端必须配置。
@@ -393,6 +499,15 @@ class AppSettings {
   final bool refreshOnStart;
   final bool markReadOnOpen;
 
+  /// 更新清单地址，留空则使用默认地址（Web 端为当前站点的 `update.json`）。
+  final String updateManifestUrl;
+
+  /// 启动时自动检查更新（失败静默）。
+  final bool checkUpdatesOnStart;
+
+  /// 用户选择「稍后」的版本号，启动检查时不再重复提示该版本。
+  final String skippedUpdateVersion;
+
   AppSettings copyWith({
     String? corsProxy,
     String? httpProxy,
@@ -401,6 +516,9 @@ class AppSettings {
     int? maxArticlesPerFeed,
     bool? refreshOnStart,
     bool? markReadOnOpen,
+    String? updateManifestUrl,
+    bool? checkUpdatesOnStart,
+    String? skippedUpdateVersion,
   }) => AppSettings(
     corsProxy: corsProxy ?? this.corsProxy,
     httpProxy: httpProxy ?? this.httpProxy,
@@ -409,6 +527,9 @@ class AppSettings {
     maxArticlesPerFeed: maxArticlesPerFeed ?? this.maxArticlesPerFeed,
     refreshOnStart: refreshOnStart ?? this.refreshOnStart,
     markReadOnOpen: markReadOnOpen ?? this.markReadOnOpen,
+    updateManifestUrl: updateManifestUrl ?? this.updateManifestUrl,
+    checkUpdatesOnStart: checkUpdatesOnStart ?? this.checkUpdatesOnStart,
+    skippedUpdateVersion: skippedUpdateVersion ?? this.skippedUpdateVersion,
   );
 
   Map<String, dynamic> toJson() => {
@@ -419,6 +540,9 @@ class AppSettings {
     'maxArticlesPerFeed': maxArticlesPerFeed,
     'refreshOnStart': refreshOnStart,
     'markReadOnOpen': markReadOnOpen,
+    'updateManifestUrl': updateManifestUrl,
+    'checkUpdatesOnStart': checkUpdatesOnStart,
+    'skippedUpdateVersion': skippedUpdateVersion,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
@@ -429,6 +553,9 @@ class AppSettings {
     maxArticlesPerFeed: (json['maxArticlesPerFeed'] as num?)?.toInt() ?? 120,
     refreshOnStart: (json['refreshOnStart'] as bool?) ?? true,
     markReadOnOpen: (json['markReadOnOpen'] as bool?) ?? true,
+    updateManifestUrl: (json['updateManifestUrl'] as String?) ?? '',
+    checkUpdatesOnStart: (json['checkUpdatesOnStart'] as bool?) ?? true,
+    skippedUpdateVersion: (json['skippedUpdateVersion'] as String?) ?? '',
   );
 }
 
@@ -458,4 +585,35 @@ String truncateHtml(String html, int max) {
 bool isWechatUrl(String url) {
   final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
   return host == 'mp.weixin.qq.com' || host.endsWith('.mp.weixin.qq.com');
+}
+
+/// 微信公众号链接的关键查询参数，去掉它们之外的噪声（`chksm`、`scene`、
+/// `sessionid`、`poc_token` 等），保证同一篇文章在不同端/不同时间点击时
+/// 得到稳定的标识。
+const List<String> _wechatKeyParams = ['__biz', 'mid', 'idx', 'sn'];
+
+/// 规范化文章链接：微信链接只保留 [__biz]/[mid]/[idx]/[sn]，
+/// 其他链接仅去掉首尾空白。
+String normalizeArticleUrl(String url) {
+  final trimmed = url.trim();
+  if (trimmed.isEmpty || !isWechatUrl(trimmed)) return trimmed;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return trimmed;
+  final params = uri.queryParameters;
+  final kept = <String>[];
+  for (final key in _wechatKeyParams) {
+    final value = params[key];
+    if (value != null && value.isNotEmpty) {
+      kept.add('$key=${Uri.encodeQueryComponent(value)}');
+    }
+  }
+  if (kept.isEmpty) return trimmed;
+  final path = uri.path.isEmpty ? '/s' : uri.path;
+  return 'https://mp.weixin.qq.com$path?${kept.join('&')}';
+}
+
+/// 文章同步标识：优先使用规范化后的链接，链接为空时退回本地文章 ID。
+String articleSyncKey({required String link, required String id}) {
+  final normalized = normalizeArticleUrl(link);
+  return normalized.isEmpty ? id : normalized;
 }

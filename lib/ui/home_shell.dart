@@ -1,12 +1,12 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:super_clipboard/super_clipboard.dart';
-import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../models/models.dart';
+import '../services/intent_links.dart';
 import '../services/store.dart';
+import '../services/sync/sync_controller.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/utils.dart';
 import 'app_filter.dart';
@@ -16,6 +16,7 @@ import 'dialogs.dart';
 import 'feeds_view.dart';
 import 'reader_view.dart';
 import 'settings_view.dart';
+import 'update_dialog.dart';
 import 'widgets/common.dart';
 
 enum AppSection { articles, feeds, bookmarks, settings }
@@ -35,21 +36,79 @@ class _HomeShellState extends State<HomeShell> {
   AppFilter _filter = const AppFilter.all();
   ReaderDoc? _doc;
   bool _booting = true;
-  bool _dragging = false;
+  String? _bootError;
+
+  /// 「用其他应用打开」传入的链接（启动未完成时先缓存）。
+  StreamSubscription<String>? _linkSub;
+  final List<String> _pendingLinks = <String>[];
+  String? _lastLink;
+  DateTime? _lastLinkAt;
 
   @override
   void initState() {
     super.initState();
     _boot();
+    _linkSub = IntentLinks.instance.links.listen(_onExternalLink);
+    unawaited(IntentLinks.instance.attach());
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _boot() async {
-    await store.load();
+    try {
+      await store.load();
+      // 同步未配置时内部会直接禁用，不影响离线使用
+      unawaited(SyncController.instance.init());
+    } catch (error) {
+      if (mounted) {
+        setState(() => _bootError = '载入本地数据失败：$error');
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() => _booting = false);
+    if (_pendingLinks.isNotEmpty) {
+      final pending = List<String>.of(_pendingLinks);
+      _pendingLinks.clear();
+      for (final link in pending) {
+        unawaited(_openExternalLink(link));
+      }
+    }
     if (store.settings.refreshOnStart && store.feeds.isNotEmpty) {
       unawaited(store.refreshAll());
     }
+    if (store.settings.checkUpdatesOnStart) {
+      unawaited(_checkUpdatesOnBoot());
+    }
+  }
+
+  /// 启动时静默检查更新：失败不打扰，有新版才提示；「稍后」会记住该版本。
+  Future<void> _checkUpdatesOnBoot() async {
+    final result = await UpdateService.instance.check();
+    if (!mounted || !result.hasUpdate) return;
+    final info = result.info;
+    if (info == null || info.version == store.settings.skippedUpdateVersion) {
+      return;
+    }
+    await showUpdateDialog(
+      context,
+      result,
+      onLater: () => store.updateSettings(
+        store.settings.copyWith(skippedUpdateVersion: info.version),
+      ),
+    );
+  }
+
+  void _retryBoot() {
+    setState(() {
+      _bootError = null;
+      _booting = true;
+    });
+    unawaited(_boot());
   }
 
   bool get _isWide => MediaQuery.sizeOf(context).width >= 900;
@@ -81,154 +140,41 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _addSource() =>
       showAddSourceDialog(context, onOpenDoc: _openDoc);
 
-  /// 拖拽来源可提供的格式：链接、纯文本、HTML 片段与本地文件。
-  static const List<DataFormat> _dropFormats = [
-    Formats.uri,
-    Formats.plainText,
-    Formats.htmlText,
-    Formats.fileUri,
-  ];
-
-  /// 把整个窗口包成拖拽接收区域，拖入链接即打开对应文章。
-  Widget _withDropTarget(Widget child) {
-    return DropRegion(
-      formats: _dropFormats,
-      hitTestBehavior: HitTestBehavior.opaque,
-      // 悬停阶段部分平台的 dataReader 还未就绪，先一律接受，
-      // 落下后再从内容里解析链接并校验。
-      onDropOver: (_) => DropOperation.copy,
-      onDropEnter: (_) => setState(() => _dragging = true),
-      onDropLeave: (_) => setState(() => _dragging = false),
-      onDropEnded: (_) => setState(() => _dragging = false),
-      onPerformDrop: _handleDrop,
-      child: Stack(
-        children: [
-          child,
-          if (_dragging) const Positioned.fill(child: _DropHint()),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _handleDrop(PerformDropEvent event) async {
-    if (mounted) setState(() => _dragging = false);
-    final url = await _readDroppedUrl(event);
-    if (!mounted) return;
-    if (url == null) {
-      _showSnack('拖入的内容里没有可打开的文章链接');
+  /// 系统「用其他应用打开」送来的链接：解析正文并默认收藏到「未分类」。
+  void _onExternalLink(String raw) {
+    final url = normalizeUrl(raw);
+    if (url == null) return;
+    final now = DateTime.now();
+    final last = _lastLinkAt;
+    // 同一条链接短时间内可能被重复送达（冷启动 + onNewIntent）
+    if (_lastLink == url &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 3)) {
       return;
     }
-    final doc = ReaderDoc(id: url, title: hostLabel(url), url: url);
-    if (_isWide) setState(() => _section = AppSection.articles);
-    _openDoc(doc);
-    _showSnack('正在打开拖入的文章…');
+    _lastLink = url;
+    _lastLinkAt = now;
+    if (_booting) {
+      _pendingLinks.add(url);
+      return;
+    }
+    unawaited(_openExternalLink(url));
   }
 
-  Future<String?> _readDroppedUrl(PerformDropEvent event) async {
-    final direct = <String>[];
-    final files = <DataReader>[];
-    for (final item in event.session.items) {
-      final reader = item.dataReader;
-      if (reader == null) continue;
-      if (reader.canProvide(Formats.uri)) {
-        final value = await _readValue(reader, Formats.uri);
-        final uri = value?.uri;
-        if (uri != null) direct.add(uri.toString());
-      }
-      if (reader.canProvide(Formats.plainText)) {
-        final text = await _readValue(reader, Formats.plainText);
-        if (text != null) direct.addAll(extractHttpUrls(text));
-      }
-      if (reader.canProvide(Formats.htmlText)) {
-        final html = await _readValue(reader, Formats.htmlText);
-        if (html != null) direct.addAll(extractHttpUrls(html));
-      }
-      if (reader.canProvide(Formats.fileUri)) files.add(reader);
-    }
-
-    for (final candidate in direct) {
-      final url = normalizeHttpUrl(candidate);
-      if (url != null) return url;
-    }
-    for (final reader in files) {
-      final content = await _readShortcutFile(reader);
-      if (content == null) continue;
-      for (final candidate in extractHttpUrls(content)) {
-        final url = normalizeHttpUrl(candidate);
-        if (url != null) return url;
-      }
-    }
-    return null;
-  }
-
-  /// 读取拖入数据里的某个格式；不可用或超时都返回 null。
-  Future<T?> _readValue<T extends Object>(
-    DataReader reader,
-    ValueFormat<T> format,
-  ) {
-    final completer = Completer<T?>();
-    void complete(T? value) {
-      if (!completer.isCompleted) completer.complete(value);
-    }
-
+  Future<void> _openExternalLink(String url) async {
+    if (!mounted) return;
+    showToast(context, '正在打开链接…');
+    final ({ReaderDoc doc, bool saved}) result;
     try {
-      reader.getValue<T>(
-        format,
-        (value) => complete(value),
-        onError: (_) => complete(null),
-      );
-    } catch (_) {
-      complete(null);
+      result = await store.importExternalLink(url);
+    } catch (error) {
+      if (!mounted) return;
+      showToast(context, '无法打开该链接：$error');
+      return;
     }
-    return completer.future.timeout(
-      const Duration(seconds: 3),
-      onTimeout: () => null,
-    );
-  }
-
-  /// 读取拖入的 `.url` / `.txt` 快捷方式文件内容（浏览器与微信常以文件形式拖出）。
-  Future<String?> _readShortcutFile(DataReader reader) async {
-    String? name;
-    try {
-      name = (await reader.getSuggestedName())?.toLowerCase();
-    } catch (_) {
-      name = null;
-    }
-    if (name == null ||
-        !(name.endsWith('.url') ||
-            name.endsWith('.txt') ||
-            name.endsWith('.webloc'))) {
-      return null;
-    }
-
-    final completer = Completer<String?>();
-    void complete(String? value) {
-      if (!completer.isCompleted) completer.complete(value);
-    }
-
-    try {
-      reader.getFile(Formats.plainTextFile, (file) async {
-        try {
-          final bytes = await file.readAll();
-          complete(utf8.decode(bytes, allowMalformed: true));
-        } catch (_) {
-          complete(null);
-        }
-      }, onError: (_) => complete(null));
-    } catch (_) {
-      complete(null);
-    }
-    return completer.future.timeout(
-      const Duration(seconds: 3),
-      onTimeout: () => null,
-    );
-  }
-
-  void _showSnack(String message) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    messenger
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    if (!mounted) return;
+    _openDoc(result.doc);
+    showToast(context, result.saved ? '已收藏到「未分类」' : '已打开收藏的文章');
   }
 
   void _selectFeed(FeedSource feed) {
@@ -249,76 +195,76 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return _withDropTarget(
-      ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          if (_booting) return const _SplashScreen();
-          final scheme = Theme.of(context).colorScheme;
-          if (!_isWide) {
-            return Scaffold(
-              body: _buildSection(context, wide: false),
-              bottomNavigationBar: NavigationBar(
-                selectedIndex: _section.index,
-                onDestinationSelected: (index) {
-                  setState(() {
-                    _section = AppSection.values[index];
-                    if (_section != AppSection.articles) _doc = null;
-                  });
-                },
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(Icons.article_outlined),
-                    selectedIcon: Icon(Icons.article_rounded),
-                    label: '文章',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.rss_feed_outlined),
-                    selectedIcon: Icon(Icons.rss_feed_rounded),
-                    label: '订阅',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.bookmark_border_rounded),
-                    selectedIcon: Icon(Icons.bookmark_rounded),
-                    label: '收藏',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.settings_outlined),
-                    selectedIcon: Icon(Icons.settings_rounded),
-                    label: '设置',
-                  ),
-                ],
-              ),
-            );
-          }
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) {
+        if (_booting) {
+          return _SplashScreen(error: _bootError, onRetry: _retryBoot);
+        }
+        final scheme = Theme.of(context).colorScheme;
+        if (!_isWide) {
           return Scaffold(
-            body: Row(
-              children: [
-                SizedBox(
-                  width: 252,
-                  child: _Sidebar(
-                    section: _section,
-                    filter: _filter,
-                    onSection: (section) => setState(() {
-                      _section = section;
-                      if (section != AppSection.articles) _doc = null;
-                    }),
-                    onFilter: _selectFilter,
-                    onSelectFeed: _selectFeed,
-                    onAdd: _addSource,
-                  ),
+            body: _buildSection(context, wide: false),
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: _section.index,
+              onDestinationSelected: (index) {
+                setState(() {
+                  _section = AppSection.values[index];
+                  if (_section != AppSection.articles) _doc = null;
+                });
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.article_outlined),
+                  selectedIcon: Icon(Icons.article_rounded),
+                  label: '文章',
                 ),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: scheme.outlineVariant.withValues(alpha: 0.4),
+                NavigationDestination(
+                  icon: Icon(Icons.rss_feed_outlined),
+                  selectedIcon: Icon(Icons.rss_feed_rounded),
+                  label: '订阅',
                 ),
-                Expanded(child: _buildSection(context, wide: true)),
+                NavigationDestination(
+                  icon: Icon(Icons.bookmark_border_rounded),
+                  selectedIcon: Icon(Icons.bookmark_rounded),
+                  label: '收藏',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.settings_outlined),
+                  selectedIcon: Icon(Icons.settings_rounded),
+                  label: '设置',
+                ),
               ],
             ),
           );
-        },
-      ),
+        }
+        return Scaffold(
+          body: Row(
+            children: [
+              SizedBox(
+                width: 252,
+                child: _Sidebar(
+                  section: _section,
+                  filter: _filter,
+                  onSection: (section) => setState(() {
+                    _section = section;
+                    if (section != AppSection.articles) _doc = null;
+                  }),
+                  onFilter: _selectFilter,
+                  onSelectFeed: _selectFeed,
+                  onAdd: _addSource,
+                ),
+              ),
+              VerticalDivider(
+                width: 1,
+                thickness: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+              Expanded(child: _buildSection(context, wide: true)),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -386,56 +332,6 @@ class _HomeShellState extends State<HomeShell> {
           },
         );
     }
-  }
-}
-
-/// 拖拽进入窗口时的提示层。
-class _DropHint extends StatelessWidget {
-  const _DropHint();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return ColoredBox(
-      color: scheme.scrim.withValues(alpha: 0.32),
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
-          decoration: BoxDecoration(
-            color: scheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: scheme.primary.withValues(alpha: 0.4)),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.shadow.withValues(alpha: 0.2),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.move_to_inbox_rounded,
-                size: 34,
-                color: scheme.primary,
-              ),
-              const SizedBox(height: 10),
-              Text('松开即可打开这篇文章', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 6),
-              Text(
-                '支持微信文章链接、浏览器链接与 .url 快捷方式',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -747,33 +643,48 @@ class _Sidebar extends StatelessWidget {
 }
 
 class _SplashScreen extends StatelessWidget {
-  const _SplashScreen();
+  const _SplashScreen({this.error, this.onRetry});
+
+  final String? error;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final message = error;
     return Scaffold(
       body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppLogo(size: 56),
-            const SizedBox(height: 20),
-            Text(
-              'AntRSS',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppLogo(size: 56),
+              const SizedBox(height: 20),
+              Text(
+                'AntRSS',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1,
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '正在载入本地数据…',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              const SizedBox(height: 6),
+              Text(
+                message ?? '正在载入本地数据…',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: message == null
+                      ? theme.colorScheme.onSurfaceVariant
+                      : theme.colorScheme.error,
+                  height: 1.5,
+                ),
               ),
-            ),
-          ],
+              if (message != null) ...[
+                const SizedBox(height: 12),
+                TextButton(onPressed: onRetry, child: const Text('重试')),
+              ],
+            ],
+          ),
         ),
       ),
     );

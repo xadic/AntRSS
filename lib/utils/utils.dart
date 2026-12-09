@@ -15,35 +15,6 @@ String? normalizeUrl(String input) {
   return uri.toString();
 }
 
-final RegExp _httpUrlPattern = RegExp(
-  r'https?://[^\s<>"'
-  ']+',
-  caseSensitive: false,
-);
-
-/// 从文本（纯文本、HTML 片段、`.url` 文件内容）中提取 http(s) 链接。
-///
-/// 用于拖拽/粘贴场景：浏览器给出的往往是一段带标题或标签的文本。
-List<String> extractHttpUrls(String raw) => _httpUrlPattern
-    .allMatches(raw)
-    .map((match) => match.group(0)!.replaceAll(RegExp(r'[)\]}>.,;，。；）]+$'), ''))
-    .where(_isHttpUrl)
-    .toList();
-
-/// 规范化并确认目标是 http(s) 链接，非网页地址（如 `file://`）返回 null。
-String? normalizeHttpUrl(String input) {
-  final normalized = normalizeUrl(input);
-  if (normalized == null) return null;
-  return _isHttpUrl(normalized) ? normalized : null;
-}
-
-bool _isHttpUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.host.isEmpty) return false;
-  final scheme = uri.scheme.toLowerCase();
-  return scheme == 'http' || scheme == 'https';
-}
-
 /// 相对地址转绝对地址。
 String resolveUrl(String? base, String? relative) {
   if (relative == null) return '';

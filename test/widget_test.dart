@@ -64,30 +64,6 @@ void main() {
     expect(normalizeUrl('example.com/feed'), 'https://example.com/feed');
   });
 
-  test('从拖拽文本中提取文章链接', () {
-    expect(extractHttpUrls('https://mp.weixin.qq.com/s/abc'), [
-      'https://mp.weixin.qq.com/s/abc',
-    ]);
-    expect(
-      extractHttpUrls('<a href="https://mp.weixin.qq.com/s/x?y=1">标题</a>'),
-      ['https://mp.weixin.qq.com/s/x?y=1'],
-    );
-    expect(
-      extractHttpUrls('[InternetShortcut]\nURL=https://mp.weixin.qq.com/s/z\n'),
-      contains('https://mp.weixin.qq.com/s/z'),
-    );
-    // 尾部中文标点需要剔除
-    expect(extractHttpUrls('见 https://example.com/a。'), [
-      'https://example.com/a',
-    ]);
-    expect(extractHttpUrls('没有链接的文本'), isEmpty);
-    expect(
-      normalizeHttpUrl('mp.weixin.qq.com/s/abc'),
-      'https://mp.weixin.qq.com/s/abc',
-    );
-    expect(normalizeHttpUrl('file:///C:/article.url'), isNull);
-  });
-
   test('解析代理地址（HTTP / SOCKS5）', () {
     final http1 = ProxySpec.parse('127.0.0.1:7890');
     expect(http1?.kind, ProxyKind.http);
