@@ -157,11 +157,13 @@ alter table public.shared_space_members enable row level security;
 alter table public.shared_articles enable row level security;
 
 -- shared_spaces：成员可读，登录用户可建（只能以自己为创建者），创建者可删
+-- 注意：INSERT ... RETURNING（客户端 .insert().select()）会同时校验 SELECT 策略，
+-- 此时 AFTER INSERT 触发器尚未写入成员行，所以创建者本人必须能直接读到自己的空间。
 drop policy if exists "shared_spaces_select_members" on public.shared_spaces;
 create policy "shared_spaces_select_members"
   on public.shared_spaces for select
   to authenticated
-  using (public.space_is_member(id));
+  using (owner_id = auth.uid() or public.space_is_member(id));
 
 drop policy if exists "shared_spaces_insert_owner" on public.shared_spaces;
 create policy "shared_spaces_insert_owner"
