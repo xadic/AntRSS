@@ -210,3 +210,26 @@ create policy "shared_articles_delete"
   on public.shared_articles for delete
   to authenticated
   using (shared_by = auth.uid() or public.space_is_owner(space_id));
+
+-- ---------------------------------------------------------------------------
+-- 显式授权
+--
+-- Data API（PostgREST）以 authenticated 角色执行查询；RLS 策略里调用的
+-- 辅助函数同样需要该角色的 EXECUTE 权限。缺少这些授权时查询会直接报
+-- `42501 permission denied`，因此在这里显式补齐（可重复执行）。
+-- ---------------------------------------------------------------------------
+
+grant usage on schema public to authenticated;
+
+grant select, insert, update, delete on table public.shared_spaces to authenticated;
+grant select, insert, update, delete on table public.shared_space_members to authenticated;
+grant select, insert, update, delete on table public.shared_articles to authenticated;
+
+revoke all on function public.space_is_member(uuid) from public;
+revoke all on function public.space_is_owner(uuid) from public;
+revoke all on function public.space_invite(uuid, text) from public;
+revoke all on function public.shared_spaces_add_owner() from public;
+
+grant execute on function public.space_is_member(uuid) to authenticated;
+grant execute on function public.space_is_owner(uuid) to authenticated;
+grant execute on function public.space_invite(uuid, text) to authenticated;

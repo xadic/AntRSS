@@ -185,6 +185,9 @@ class SupabaseSpacesBackend implements SpacesBackend {
     if (code == '23505') {
       return '这篇文章已经在该空间里了';
     }
+    if (lower.contains('permission denied')) {
+      return '共享空间数据库授权不完整，请在 Supabase 重新执行 supabase/spaces.sql';
+    }
     if (code == '42501' || lower.contains('row-level security')) {
       return '没有权限执行该操作（只有空间创建者可以管理成员）';
     }
