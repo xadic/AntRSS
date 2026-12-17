@@ -16,10 +16,11 @@ import 'dialogs.dart';
 import 'feeds_view.dart';
 import 'reader_view.dart';
 import 'settings_view.dart';
+import 'spaces_view.dart';
 import 'update_dialog.dart';
 import 'widgets/common.dart';
 
-enum AppSection { articles, feeds, bookmarks, settings }
+enum AppSection { articles, feeds, spaces, bookmarks, settings }
 
 /// 应用主框架：宽屏侧边栏 + 双栏阅读，窄屏底部导航。
 class HomeShell extends StatefulWidget {
@@ -225,6 +226,11 @@ class _HomeShellState extends State<HomeShell> {
                   label: '订阅',
                 ),
                 NavigationDestination(
+                  icon: Icon(Icons.groups_2_outlined),
+                  selectedIcon: Icon(Icons.groups_2_rounded),
+                  label: '空间',
+                ),
+                NavigationDestination(
                   icon: Icon(Icons.bookmark_border_rounded),
                   selectedIcon: Icon(Icons.bookmark_rounded),
                   label: '收藏',
@@ -272,6 +278,13 @@ class _HomeShellState extends State<HomeShell> {
     switch (_section) {
       case AppSection.feeds:
         return FeedsView(onOpenFeed: _selectFeed);
+      case AppSection.spaces:
+        return SpacesView(
+          onOpenSettings: () => setState(() {
+            _section = AppSection.settings;
+            _doc = null;
+          }),
+        );
       case AppSection.bookmarks:
         return BookmarksView(onOpen: (doc) => _openDoc(doc, fullPage: true));
       case AppSection.settings:
@@ -440,6 +453,14 @@ class _Sidebar extends StatelessWidget {
                   count: store.bookmarks.length,
                   selected: section == AppSection.bookmarks,
                   onTap: () => onSection(AppSection.bookmarks),
+                ),
+                _navTile(
+                  context,
+                  icon: Icons.groups_2_outlined,
+                  label: '共享空间',
+                  count: 0,
+                  selected: section == AppSection.spaces,
+                  onTap: () => onSection(AppSection.spaces),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 18, 8, 4),

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show Supabase, SupabaseClient;
 
 import '../store.dart';
 import 'supabase_backend.dart';
@@ -40,6 +42,13 @@ class SyncController extends ChangeNotifier {
   bool get isConfigured => _backend != null;
   bool get isSignedIn => _backend?.isSignedIn ?? false;
   bool get isSyncing => _status == SyncStatus.syncing;
+
+  /// 已配置并初始化成功时的 Supabase 客户端（共享空间等功能复用登录会话）；
+  /// 未配置时为 null。
+  SupabaseClient? get client {
+    if (_backend is! SupabaseBackend) return null;
+    return Supabase.instance.client;
+  }
 
   /// 只在应用启动时调用一次；未配置后端时静默禁用。
   Future<void> init() async {

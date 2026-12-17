@@ -16,6 +16,7 @@
 - **多端同步（可选）**：邮箱密码或邮箱验证码登录，同步订阅源、已读 / 星标、收藏与分类、阅读偏好；正文缓存与代理配置只留在本机。
 - **代理设置**：设置页可配置 **HTTP / SOCKS5 代理**（桌面端 / Android 抓取走代理，SOCKS5 由内置本地转发器实现）与 **CORS 代理前缀**（Web 端跨域），并支持一键「测试连接」。
 - **版本更新**：设置页可手动检查新版本，启动时也会静默检查一次；读取站点上的 `update.json`，发现更新时展示更新说明并跳转下载地址。
+- **共享空间**：登录同步账号后可创建空间，按邮箱允许指定账号进入；成员可在空间里分享文章、共同查看，创建者可管理成员。未配置或未登录时不影响离线使用。
 
 ## 快速开始
 
@@ -144,6 +145,31 @@ flutter build apk --release \
 
 > 首次在已有数据的设备上登录时，本机现有数据会整体参与一次同步；时间戳较旧的数据不会覆盖其他设备上的新修改。微信文章链接会规范化为仅含 `__biz` / `mid` / `idx` / `sn`，避免同一篇文章因分享参数不同而被当成两篇。
 
+### 共享空间（可选）
+
+共享空间用于和指定的几位同步账号互相分享文章，同样依赖 Supabase。已有项目升级时在 **SQL Editor** 额外执行一次 [`supabase/spaces.sql`](supabase/spaces.sql) 即可（建 `shared_spaces` / `shared_space_members` / `shared_articles` 三张表、RLS 与 `space_invite` 函数）。
+
+使用流程：
+
+1. 登录同步账号后，底部导航（窄屏）或侧边栏（宽屏）进入 **共享空间**，点「新建空间」；
+2. 进入空间点「邀请成员」，填写对方的同步账号邮箱（对方需先用该邮箱登录过一次 AntRSS，否则提示尚未注册）；
+3. 被邀请的账号进入空间后即可看到共享文章；任意成员在阅读页右上角 **⋯ → 分享到共享空间** 选择空间即可分享；
+4. 成员可以退出空间，创建者可以移除成员、删除空间或移除任意分享；成员可移除自己分享的文章。
+
+权限与限制：
+
+| 操作 | 创建者 | 成员 | 其他登录用户 |
+| --- | --- | --- | --- |
+| 查看空间 / 成员 / 文章 | 可以 | 可以 | 不可见 |
+| 邀请 / 移除成员 | 可以 | 不可 | 不可 |
+| 分享文章 | 可以 | 可以 | 不可 |
+| 移除分享 | 任意一篇 | 仅自己分享的 | 不可 |
+| 删除空间 | 可以 | 不可 | 不可 |
+
+- 权限由数据库 RLS 与 `space_invite` 强制校验，客户端只做界面展示；空间与文章保存在云端，不进入本机同步队列，未配置同步服务或未登录时共享空间只显示说明，不影响离线阅读。
+- 同一空间里同一链接（微信链接按规范化结果）只保留一条，重复分享会提示「已经在该空间里了」。
+- 需要登录邮箱已验证的同步账号；邀请只能添加已注册的同步账号，不能邀请陌生邮箱。
+
 ### 邮箱登录与邮件链接
 
 点击注册邮件里的链接后跳到 `http://localhost:3000/?error=access_denied&error_code=otp_expired` 是 Supabase 项目的默认配置与链接时效导致的，与应用无关：
@@ -174,12 +200,17 @@ lib/
 │   ├── feed_parser.dart      RSS 2.0 / Atom / RDF 解析、订阅发现、时间解析
 │   ├── article_extractor.dart 通用网页与微信文章正文抽取
 │   ├── store.dart            全局状态、持久化、业务逻辑（ChangeNotifier）
-│   └── sync/                 多端同步
-│       ├── sync_models.dart      同步行、LWW 规则、设置子集
-│       ├── sync_backend.dart     后端接口（便于替换 / 测试）
-│       ├── supabase_backend.dart Supabase Auth 与 RPC 实现
-│       ├── sync_engine.dart      上传 + 增量拉取流程
-│       └── sync_controller.dart  登录状态、自动同步、界面数据源
+│   ├── sync/                 多端同步
+│   │   ├── sync_models.dart      同步行、LWW 规则、设置子集
+│   │   ├── sync_backend.dart     后端接口（便于替换 / 测试）
+│   │   ├── supabase_backend.dart Supabase Auth 与 RPC 实现
+│   │   ├── sync_engine.dart      上传 + 增量拉取流程
+│   │   └── sync_controller.dart  登录状态、自动同步、界面数据源
+│   └── spaces/               共享空间（依赖同步账号）
+│       ├── space_models.dart         空间、成员、分享文章
+│       ├── spaces_backend.dart       后端接口
+│       ├── supabase_spaces_backend.dart Supabase 表 / RPC 实现
+│       └── spaces_controller.dart    状态与业务逻辑
 ├── theme/app_theme.dart      Material 3 明暗主题
 ├── utils/
 │   ├── utils.dart            URL 处理、时间格式化等工具
@@ -189,6 +220,8 @@ lib/
     ├── articles_pane.dart    文章列表（搜索、筛选、批量已读）
     ├── reader_view.dart      阅读器（正文、字号、收藏、星标）
     ├── feeds_view.dart       订阅源管理
+    ├── spaces_view.dart      共享空间（列表、详情、成员与分享）
+    ├── space_share.dart      选择空间并分享当前文章
     ├── bookmarks_view.dart   收藏与分类
     ├── settings_view.dart    设置
     ├── sync_settings_card.dart 账号与同步卡片

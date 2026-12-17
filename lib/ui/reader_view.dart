@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
@@ -6,6 +8,7 @@ import '../models/models.dart';
 import '../services/store.dart';
 import '../utils/utils.dart';
 import 'dialogs.dart';
+import 'space_share.dart';
 import 'widgets/common.dart';
 
 /// 阅读器：展示文章正文，支持微信文章与任意网页。
@@ -320,6 +323,8 @@ class _ReaderViewState extends State<ReaderView> {
             _load(force: true);
           case 'copy':
             copyText(context, _doc.url, hint: '链接已复制');
+          case 'share':
+            unawaited(shareDocToSpace(context, _doc));
         }
       },
       itemBuilder: (context) => const [
@@ -361,6 +366,16 @@ class _ReaderViewState extends State<ReaderView> {
               Icon(Icons.link_rounded, size: 18),
               SizedBox(width: 10),
               Text('复制链接'),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: 'share',
+          child: Row(
+            children: [
+              Icon(Icons.group_add_outlined, size: 18),
+              SizedBox(width: 10),
+              Text('分享到共享空间'),
             ],
           ),
         ),
