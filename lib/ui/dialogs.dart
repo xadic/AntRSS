@@ -62,73 +62,84 @@ Future<void> showAddSourceDialog(
             children: [
               AppLogo(size: 26),
               SizedBox(width: 10),
-              Text('添加订阅 / 链接'),
+              Flexible(
+                child: Text(
+                  '添加订阅 / 链接',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
           content: SizedBox(
             width: 480,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  enabled: !busy,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(
-                    hintText: 'RSS 地址、站点主页或微信文章链接',
-                    prefixIcon: Icon(Icons.link_rounded, size: 20),
+            // 键盘弹出时可用高度变小，内容区独立滚动，避免说明文字压到操作按钮上
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    enabled: !busy,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(
+                      hintText: 'RSS 地址、站点主页或微信文章链接',
+                      prefixIcon: Icon(Icons.link_rounded, size: 20),
+                    ),
+                    onSubmitted: (_) => submit(),
                   ),
-                  onSubmitted: (_) => submit(),
-                ),
-                if (error != null) ...[
-                  const SizedBox(height: 10),
+                  if (error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(dialogContext).colorScheme.error,
+                        fontSize: 12.5,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
                   Text(
-                    error!,
-                    style: TextStyle(
-                      color: Theme.of(dialogContext).colorScheme.error,
-                      fontSize: 12.5,
+                    '推荐订阅',
+                    style: Theme.of(dialogContext).textTheme.labelMedium
+                        ?.copyWith(
+                      color: Theme.of(dialogContext)
+                          .colorScheme
+                          .onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final entry in recommendedFeeds)
+                        ActionChip(
+                          label: Text(entry.$1),
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  controller.text = entry.$2;
+                                  submit();
+                                },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '支持粘贴微信公众号文章链接（mp.weixin.qq.com），将直接抓取正文阅读并可收藏分类。',
+                    style:
+                        Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
+                      color:
+                          Theme.of(dialogContext).colorScheme.onSurfaceVariant,
                       height: 1.5,
                     ),
                   ),
                 ],
-                const SizedBox(height: 18),
-                Text(
-                  '推荐订阅',
-                  style: Theme.of(dialogContext).textTheme.labelMedium
-                      ?.copyWith(
-                        color: Theme.of(dialogContext)
-                            .colorScheme
-                            .onSurfaceVariant,
-                      ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final entry in recommendedFeeds)
-                      ActionChip(
-                        label: Text(entry.$1),
-                        onPressed: busy
-                            ? null
-                            : () {
-                                controller.text = entry.$2;
-                                submit();
-                              },
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  '支持粘贴微信公众号文章链接（mp.weixin.qq.com），将直接抓取正文阅读并可收藏分类。',
-                  style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
-                    height: 1.5,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
           actions: [

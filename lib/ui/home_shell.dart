@@ -249,16 +249,20 @@ class _HomeShellState extends State<HomeShell> {
             children: [
               SizedBox(
                 width: 252,
-                child: _Sidebar(
-                  section: _section,
-                  filter: _filter,
-                  onSection: (section) => setState(() {
-                    _section = section;
-                    if (section != AppSection.articles) _doc = null;
-                  }),
-                  onFilter: _selectFilter,
-                  onSelectFeed: _selectFeed,
-                  onAdd: _addSource,
+                child: SafeArea(
+                  bottom: false,
+                  right: false,
+                  child: _Sidebar(
+                    section: _section,
+                    filter: _filter,
+                    onSection: (section) => setState(() {
+                      _section = section;
+                      if (section != AppSection.articles) _doc = null;
+                    }),
+                    onFilter: _selectFilter,
+                    onSelectFeed: _selectFeed,
+                    onAdd: _addSource,
+                  ),
                 ),
               ),
               VerticalDivider(
@@ -310,39 +314,45 @@ class _HomeShellState extends State<HomeShell> {
           selectedId: _doc?.id,
           showFilterChips: !wide,
         );
-        if (!wide || _doc == null) return pane;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            // 宽度不足以容纳两栏时，直接整屏展示已打开的文章，
-            // 避免用户以为「没有打开」（关闭按钮回到列表）。
-            if (constraints.maxWidth < 780) {
-              return ReaderView(
-                key: ValueKey(_doc!.id),
-                doc: _doc!,
-                embedded: true,
-                onClose: () => setState(() => _doc = null),
-              );
-            }
-            return Row(
-              children: [
-                SizedBox(width: 392, child: pane),
-                VerticalDivider(
-                  width: 1,
-                  thickness: 1,
-                  color: Theme.of(context).colorScheme.outlineVariant
-                      .withValues(alpha: 0.4),
-                ),
-                Expanded(
-                  child: ReaderView(
-                    key: ValueKey(_doc!.id),
-                    doc: _doc!,
-                    embedded: true,
-                    onClose: () => setState(() => _doc = null),
+        // 文章页没有 AppBar，需要自己避开状态栏与刘海屏安全区
+        if (!wide || _doc == null) {
+          return SafeArea(bottom: wide, child: pane);
+        }
+        return SafeArea(
+          bottom: wide,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // 宽度不足以容纳两栏时，直接整屏展示已打开的文章，
+              // 避免用户以为「没有打开」（关闭按钮回到列表）。
+              if (constraints.maxWidth < 780) {
+                return ReaderView(
+                  key: ValueKey(_doc!.id),
+                  doc: _doc!,
+                  embedded: true,
+                  onClose: () => setState(() => _doc = null),
+                );
+              }
+              return Row(
+                children: [
+                  SizedBox(width: 392, child: pane),
+                  VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: Theme.of(context).colorScheme.outlineVariant
+                        .withValues(alpha: 0.4),
                   ),
-                ),
-              ],
-            );
-          },
+                  Expanded(
+                    child: ReaderView(
+                      key: ValueKey(_doc!.id),
+                      doc: _doc!,
+                      embedded: true,
+                      onClose: () => setState(() => _doc = null),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         );
     }
   }
