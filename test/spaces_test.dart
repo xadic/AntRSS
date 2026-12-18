@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:antrss/models/models.dart';
 import 'package:antrss/services/spaces/space_models.dart';
 import 'package:antrss/services/spaces/spaces_backend.dart';
@@ -12,6 +14,7 @@ class _FakeSpacesBackend implements SpacesBackend {
   final Map<String, List<SpaceMember>> members = {};
   final Map<String, List<SharedArticle>> articles = {};
   int _seq = 0;
+  Completer<void>? fetchGate;
 
   @override
   Future<List<SharedSpace>> fetchSpaces() async => List.of(spaces);
@@ -47,8 +50,11 @@ class _FakeSpacesBackend implements SpacesBackend {
   }
 
   @override
-  Future<List<SpaceMember>> fetchMembers(String spaceId) async =>
-      List.of(members[spaceId] ?? const []);
+  Future<List<SpaceMember>> fetchMembers(String spaceId) async {
+    final gate = fetchGate;
+    if (gate != null) await gate.future;
+    return List.of(members[spaceId] ?? const []);
+  }
 
   @override
   Future<void> inviteMember(String spaceId, String email) async {
@@ -68,8 +74,11 @@ class _FakeSpacesBackend implements SpacesBackend {
   }
 
   @override
-  Future<List<SharedArticle>> fetchArticles(String spaceId) async =>
-      List.of(articles[spaceId] ?? const []);
+  Future<List<SharedArticle>> fetchArticles(String spaceId) async {
+    final gate = fetchGate;
+    if (gate != null) await gate.future;
+    return List.of(articles[spaceId] ?? const []);
+  }
 
   @override
   Future<void> shareArticle(String spaceId, ReaderDoc doc) async {
@@ -282,5 +291,61 @@ void main() {
     expect(find.text('共享文章标题'), findsOneWidget);
     expect(find.text('成员'), findsOneWidget);
     expect(find.text('分享的文章'), findsOneWidget);
+  });
+
+  test('空间详情缓存：创建后立即可用，变更后正确更新', () async {
+    final backend = _FakeSpacesBackend();
+    final controller = SpacesController(backend: backend);
+    addTearDown(controller.dispose);
+
+    final space = await controller.createSpace(name: '家庭空间');
+    final seeded = controller.cachedMembers(space.id);
+    expect(seeded, isNotNull);
+    expect(seeded!.single.userId, 'me');
+    expect(seeded.single.isOwner, isTrue);
+    expect(controller.cachedArticles(space.id), isEmpty);
+
+    await controller.inviteMember(space.id, 'friend@example.com');
+    expect(controller.cachedMembers(space.id), isNull);
+    final members = await controller.fetchMembers(space.id);
+    expect(controller.cachedMembers(space.id), hasLength(members.length));
+
+    await controller.shareArticle(
+      space.id,
+      ReaderDoc(
+        id: 'https://example.com/post',
+        title: '文章',
+        url: 'https://example.com/post',
+      ),
+    );
+    expect(controller.cachedArticles(space.id), isNull);
+    final shared = await controller.fetchArticles(space.id);
+    expect(controller.cachedArticles(space.id), hasLength(1));
+
+    await controller.removeArticle(shared.single);
+    expect(controller.cachedArticles(space.id), isEmpty);
+  });
+
+  testWidgets('进入刚创建的空间时先用缓存立即展示，网络刷新在后台进行', (tester) async {
+    final backend = _FakeSpacesBackend();
+    final controller = SpacesController(backend: backend);
+    addTearDown(controller.dispose);
+    final space = await controller.createSpace(name: '新空间');
+    backend.fetchGate = Completer<void>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceDetailPage(space: space, controller: controller),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('me@example.com'), findsOneWidget);
+    expect(find.textContaining('空间里还没有文章'), findsOneWidget);
+    expect(find.textContaining('正在加载'), findsNothing);
+
+    backend.fetchGate!.complete();
+    await tester.pump();
+    expect(find.text('me@example.com'), findsOneWidget);
   });
 }

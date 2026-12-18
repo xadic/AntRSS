@@ -256,47 +256,88 @@ class _SpaceDetailPageState extends State<SpaceDetailPage> {
 
   List<SpaceMember> _members = const [];
   List<SharedArticle> _articles = const [];
-  bool _loading = true;
+  bool _loadingMembers = true;
+  bool _loadingArticles = true;
   bool _busy = false;
-  String? _error;
+  String? _membersError;
+  String? _articlesError;
 
+  bool get _loading => _loadingMembers || _loadingArticles;
+  String? get _error => _membersError ?? _articlesError;
   String? get _myId => _controller.currentUserId;
   bool get _isOwner => widget.space.isOwner(_myId);
 
   @override
   void initState() {
     super.initState();
-    _load();
+    final cachedMembers = _controller.cachedMembers(widget.space.id);
+    final cachedArticles = _controller.cachedArticles(widget.space.id);
+    _members = cachedMembers ?? const [];
+    _articles = cachedArticles ?? const [];
+    _loadingMembers = cachedMembers == null;
+    _loadingArticles = cachedArticles == null;
+    // 有缓存时先展示，再后台静默刷新；没有缓存则并行加载并分别更新
+    _loadMembers(silent: cachedMembers != null);
+    _loadArticles(silent: cachedArticles != null);
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<void> _loadMembers({bool silent = false}) async {
     if (!silent && mounted) {
       setState(() {
-        _loading = true;
-        _error = null;
+        _loadingMembers = true;
+        _membersError = null;
       });
     }
     try {
-      final results = await Future.wait<dynamic>([
-        _controller.fetchMembers(widget.space.id),
-        _controller.fetchArticles(widget.space.id),
-      ]);
+      final members = await _controller.fetchMembers(widget.space.id);
       if (!mounted) return;
       setState(() {
-        _members = (results[0] as List).cast<SpaceMember>();
-        _articles = (results[1] as List).cast<SharedArticle>();
-        _loading = false;
-        _error = null;
+        _members = members;
+        _loadingMembers = false;
+        _membersError = null;
       });
     } catch (error) {
       if (!mounted) return;
       final message = describeSpaceError(error);
       setState(() {
-        _loading = false;
-        _error = message;
+        _loadingMembers = false;
+        _membersError = message;
       });
       if (silent) showToast(context, message);
     }
+  }
+
+  Future<void> _loadArticles({bool silent = false}) async {
+    if (!silent && mounted) {
+      setState(() {
+        _loadingArticles = true;
+        _articlesError = null;
+      });
+    }
+    try {
+      final articles = await _controller.fetchArticles(widget.space.id);
+      if (!mounted) return;
+      setState(() {
+        _articles = articles;
+        _loadingArticles = false;
+        _articlesError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final message = describeSpaceError(error);
+      setState(() {
+        _loadingArticles = false;
+        _articlesError = message;
+      });
+      if (silent) showToast(context, message);
+    }
+  }
+
+  Future<void> _reload() async {
+    await Future.wait([
+      _loadMembers(silent: true),
+      _loadArticles(silent: true),
+    ]);
   }
 
   Future<bool> _runAction(
@@ -335,7 +376,7 @@ class _SpaceDetailPageState extends State<SpaceDetailPage> {
       () => _controller.inviteMember(widget.space.id, trimmed),
       '已允许 $trimmed 进入空间',
     );
-    if (done && mounted) await _load(silent: true);
+    if (done && mounted) await _loadMembers(silent: true);
   }
 
   Future<void> _removeMember(SpaceMember member) async {
@@ -442,7 +483,7 @@ class _SpaceDetailPageState extends State<SpaceDetailPage> {
           TipIconButton(
             icon: Icons.refresh_rounded,
             tooltip: '刷新',
-            onPressed: _loading ? null : () => _load(silent: true),
+            onPressed: _loading ? null : _reload,
           ),
           if (isOwner)
             PopupMenuButton<String>(
@@ -468,7 +509,7 @@ class _SpaceDetailPageState extends State<SpaceDetailPage> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => _load(silent: true),
+        onRefresh: _reload,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
@@ -505,63 +546,83 @@ class _SpaceDetailPageState extends State<SpaceDetailPage> {
                   ],
                 ),
               ),
-            if (_loading && _members.isEmpty && _articles.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 60),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else ...[
-              _sectionHeader(
-                context,
-                '成员',
-                trailing: isOwner
-                    ? TextButton.icon(
-                        onPressed: _busy ? null : _invite,
-                        icon: const Icon(
-                          Icons.person_add_alt_1_rounded,
-                          size: 16,
+            _sectionHeader(
+              context,
+              '成员',
+              trailing: isOwner
+                  ? TextButton.icon(
+                      onPressed: _busy ? null : _invite,
+                      icon: const Icon(
+                        Icons.person_add_alt_1_rounded,
+                        size: 16,
+                      ),
+                      label: const Text('邀请成员'),
+                    )
+                  : (myId == null
+                        ? null
+                        : TextButton(
+                            onPressed: _busy ? null : _leave,
+                            child: const Text('退出空间'),
+                          )),
+            ),
+            if (_members.isEmpty)
+              _loadingMembers
+                  ? _loadingPlaceholder(context, '正在加载成员…')
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        '暂无成员信息',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
                         ),
-                        label: const Text('邀请成员'),
-                      )
-                    : (myId == null
-                          ? null
-                          : TextButton(
-                              onPressed: _busy ? null : _leave,
-                              child: const Text('退出空间'),
-                            )),
-              ),
-              if (_members.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    '暂无成员信息',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                )
-              else
-                ..._buildMembers(context, myId, isOwner),
-              const SizedBox(height: 18),
-              _sectionHeader(context, '分享的文章'),
-              if (_articles.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 20),
-                  child: Text(
-                    '空间里还没有文章。\n在阅读页右上角「⋯ → 分享到共享空间」即可分享。',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.6,
-                    ),
-                  ),
-                )
-              else
-                for (final article in _articles)
-                  _buildArticleTile(context, article, myId, isOwner),
-            ],
+                      ),
+                    )
+            else
+              ..._buildMembers(context, myId, isOwner),
+            const SizedBox(height: 18),
+            _sectionHeader(context, '分享的文章'),
+            if (_articles.isEmpty)
+              _loadingArticles
+                  ? _loadingPlaceholder(context, '正在加载文章…')
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Text(
+                        '空间里还没有文章。\n在阅读页右上角「⋯ → 分享到共享空间」即可分享。',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.6,
+                        ),
+                      ),
+                    )
+            else
+              for (final article in _articles)
+                _buildArticleTile(context, article, myId, isOwner),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _loadingPlaceholder(BuildContext context, String text) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            text,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
     );
   }

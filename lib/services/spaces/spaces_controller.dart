@@ -34,6 +34,8 @@ class SpacesController extends ChangeNotifier {
   SupabaseSpacesBackend? _supabase;
 
   List<SharedSpace> _spaces = const [];
+  final Map<String, List<SpaceMember>> _membersCache = {};
+  final Map<String, List<SharedArticle>> _articlesCache = {};
   bool _loading = false;
   String? _error;
   bool _wasAvailable = false;
@@ -42,6 +44,11 @@ class SpacesController extends ChangeNotifier {
   List<SharedSpace> get spaces => _spaces;
   bool get loading => _loading;
   String? get error => _error;
+
+  /// 最近一次成功加载的成员 / 文章缓存（用于进入空间时立即显示，后台静默刷新）。
+  List<SpaceMember>? cachedMembers(String spaceId) => _membersCache[spaceId];
+  List<SharedArticle>? cachedArticles(String spaceId) =>
+      _articlesCache[spaceId];
 
   /// 是否已配置同步服务（未配置时共享空间整体不可用）。
   bool get configured => _injected != null || _sync.isConfigured;
@@ -89,6 +96,8 @@ class SpacesController extends ChangeNotifier {
     } else {
       _supabase = null;
       _spaces = const [];
+      _membersCache.clear();
+      _articlesCache.clear();
       _error = null;
       _loading = false;
       notifyListeners();
@@ -112,7 +121,12 @@ class SpacesController extends ChangeNotifier {
     notifyListeners();
     try {
       final list = await backend.fetchSpaces();
-      if (_resolve() == backend) _spaces = list;
+      if (_resolve() == backend) {
+        _spaces = list;
+        final ids = list.map((space) => space.id).toSet();
+        _membersCache.removeWhere((id, _) => !ids.contains(id));
+        _articlesCache.removeWhere((id, _) => !ids.contains(id));
+      }
     } catch (error) {
       if (_resolve() == backend) _error = describeSpaceError(error);
     } finally {
@@ -143,6 +157,19 @@ class SpacesController extends ChangeNotifier {
       );
       if (_resolve() == backend) {
         _spaces = [space, ..._spaces.where((item) => item.id != space.id)];
+        // 刚创建的空间只有创建者本人，先写入缓存让详情页立即展示
+        if (space.ownerId.isNotEmpty) {
+          _membersCache[space.id] = [
+            SpaceMember(
+              spaceId: space.id,
+              userId: space.ownerId,
+              email: space.ownerEmail,
+              role: 'owner',
+              joinedAt: space.createdAt,
+            ),
+          ];
+        }
+        _articlesCache[space.id] = const [];
         _error = null;
         notifyListeners();
       }
@@ -161,6 +188,8 @@ class SpacesController extends ChangeNotifier {
       throw SpaceException(describeSpaceError(error));
     }
     _spaces = _spaces.where((item) => item.id != space.id).toList();
+    _membersCache.remove(space.id);
+    _articlesCache.remove(space.id);
     notifyListeners();
   }
 
@@ -168,7 +197,9 @@ class SpacesController extends ChangeNotifier {
   Future<List<SpaceMember>> fetchMembers(String spaceId) async {
     final backend = _require();
     try {
-      return await backend.fetchMembers(spaceId);
+      final list = await backend.fetchMembers(spaceId);
+      _membersCache[spaceId] = list;
+      return list;
     } catch (error) {
       throw SpaceException(describeSpaceError(error));
     }
@@ -183,6 +214,8 @@ class SpacesController extends ChangeNotifier {
     }
     try {
       await backend.inviteMember(spaceId, normalized);
+      // 成员列表已变化，下次进入或刷新时重新拉取
+      _membersCache.remove(spaceId);
     } catch (error) {
       throw SpaceException(describeSpaceError(error));
     }
@@ -196,13 +229,21 @@ class SpacesController extends ChangeNotifier {
     } catch (error) {
       throw SpaceException(describeSpaceError(error));
     }
+    final cached = _membersCache[spaceId];
+    if (cached != null) {
+      _membersCache[spaceId] = cached
+          .where((member) => member.userId != userId)
+          .toList();
+    }
   }
 
   /// 空间里分享的文章，按分享时间倒序。
   Future<List<SharedArticle>> fetchArticles(String spaceId) async {
     final backend = _require();
     try {
-      return await backend.fetchArticles(spaceId);
+      final list = await backend.fetchArticles(spaceId);
+      _articlesCache[spaceId] = list;
+      return list;
     } catch (error) {
       throw SpaceException(describeSpaceError(error));
     }
@@ -227,6 +268,8 @@ class SpacesController extends ChangeNotifier {
     );
     try {
       await backend.shareArticle(spaceId, normalized);
+      // 新文章的服务端 id 由数据库生成，下一次进入空间时重新拉取
+      _articlesCache.remove(spaceId);
     } catch (error) {
       throw SpaceException(describeSpaceError(error));
     }
@@ -239,6 +282,12 @@ class SpacesController extends ChangeNotifier {
       await backend.removeArticle(article.id);
     } catch (error) {
       throw SpaceException(describeSpaceError(error));
+    }
+    final cached = _articlesCache[article.spaceId];
+    if (cached != null) {
+      _articlesCache[article.spaceId] = cached
+          .where((item) => item.id != article.id)
+          .toList();
     }
   }
 }
