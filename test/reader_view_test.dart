@@ -1,6 +1,7 @@
 import 'package:antrss/models/models.dart';
 import 'package:antrss/ui/reader_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -33,15 +34,54 @@ void main() {
       reason: '正文 RichText 应注册到 SelectionArea 的选区管理器',
     );
 
-    // 图片在长文底部，先滚动到可见区域再点击
+    // 正文按块懒构建，图片在长文底部，滚动到可见区域后才会创建并点击
+    expect(find.byType(CustomScrollView), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byType(Image),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     final image = find.byType(Image);
     expect(image, findsWidgets);
-    await tester.ensureVisible(image.first);
-    await tester.pumpAndSettle();
     await tester.tap(image.first);
     await tester.pumpAndSettle();
 
     expect(find.byType(Dialog), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsOneWidget);
+  });
+
+  testWidgets('包裹在大 section 里的长文公式按块懒构建，不会一次性全部解析', (tester) async {
+    tester.view.physicalSize = const Size(390, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final paragraphs = <String>[
+      for (var i = 0; i < 60; i++)
+        '<p>第 $i 段用于验证长文懒加载渲染，避免所有公式一次性构建。'
+            '${'内容' * 12}'
+            '<span data-formula="x_{$i}"></span></p>',
+    ].join();
+    final doc = ReaderDoc(
+      id: 'https://example.com/long-math',
+      title: '长文公式',
+      url: 'https://example.com/long-math',
+      contentHtml: '<section style="color:#222">$paragraphs</section>',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: ReaderView(doc: doc))),
+    );
+    await tester.pumpAndSettle();
+
+    final initialMath = find.byType(Math).evaluate().length;
+    expect(initialMath, greaterThan(0));
+    expect(initialMath, lessThan(40), reason: '只应构建视口附近的公式');
+
+    await tester.scrollUntilVisible(
+      find.textContaining('第 59 段', findRichText: true),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byType(Math).evaluate().length, lessThan(40));
   });
 }

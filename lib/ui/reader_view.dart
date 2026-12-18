@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 
 import '../models/models.dart';
 import '../services/store.dart';
@@ -30,6 +32,7 @@ class ReaderView extends StatefulWidget {
 
 class _ReaderViewState extends State<ReaderView> {
   final store = AppStore.instance;
+  final ScrollController _scrollController = ScrollController();
 
   late ReaderDoc _doc = widget.doc;
   late double _fontSize = store.settings.readerFontSize;
@@ -40,6 +43,12 @@ class _ReaderViewState extends State<ReaderView> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -213,6 +222,17 @@ class _ReaderViewState extends State<ReaderView> {
   String get _hexPrimary {
     final value = Theme.of(context).colorScheme.primary.toARGB32();
     return '#${value.toRadixString(16).padLeft(8, '0').substring(2)}';
+  }
+
+  String? _preparedSource;
+  String? _preparedHtml;
+
+  String _readerHtml(String raw) {
+    if (_preparedSource == raw && _preparedHtml != null) return _preparedHtml!;
+    final prepared = _prepareReaderHtml(raw);
+    _preparedSource = raw;
+    _preparedHtml = prepared;
+    return prepared;
   }
 
   String _hex(Color color) =>
@@ -430,9 +450,10 @@ class _ReaderViewState extends State<ReaderView> {
       );
     }
 
-    final html = _doc.contentHtml.trim().isNotEmpty
+    final rawHtml = _doc.contentHtml.trim().isNotEmpty
         ? _doc.contentHtml
         : '<p>${_doc.summary.isEmpty ? '暂无正文内容，请点击右上角用浏览器查看原文。' : _doc.summary}</p>';
+    final html = _readerHtml(rawHtml);
 
     return Column(
       children: [
@@ -467,164 +488,205 @@ class _ReaderViewState extends State<ReaderView> {
             ),
           ),
         Expanded(
-          child: Scrollbar(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 26, 20, 80),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: SelectionArea(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _doc.title,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            height: 1.4,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            SourceAvatar(
-                              name: _doc.sourceName.isEmpty
-                                  ? hostLabel(_doc.url)
-                                  : _doc.sourceName,
-                              size: 26,
-                              isWechat: _doc.isWechat,
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                [
-                                  if (_doc.sourceName.isNotEmpty)
-                                    _doc.sourceName,
-                                  if (_doc.author.isNotEmpty) _doc.author,
-                                  if (_doc.publishedAt != null)
-                                    formatDateTime(_doc.publishedAt),
-                                ].join(' · '),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final side = ((constraints.maxWidth - 760) / 2)
+                  .clamp(20.0, double.infinity)
+                  .toDouble();
+              return Scrollbar(
+                controller: _scrollController,
+                child: SelectionArea(
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(side, 26, side, 80),
+                        sliver: SliverMainAxisGroup(
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _doc.title,
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.4,
+                                          letterSpacing: -0.3,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    children: [
+                                      SourceAvatar(
+                                        name: _doc.sourceName.isEmpty
+                                            ? hostLabel(_doc.url)
+                                            : _doc.sourceName,
+                                        size: 26,
+                                        isWechat: _doc.isWechat,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          [
+                                            if (_doc.sourceName.isNotEmpty)
+                                              _doc.sourceName,
+                                            if (_doc.author.isNotEmpty)
+                                              _doc.author,
+                                            if (_doc.publishedAt != null)
+                                              formatDateTime(_doc.publishedAt),
+                                          ].join(' · '),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Divider(
+                                    color: scheme.outlineVariant.withValues(
+                                      alpha: 0.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Divider(
-                          color: scheme.outlineVariant.withValues(alpha: 0.5),
-                        ),
-                        const SizedBox(height: 16),
-                        HtmlWidget(
-                          html,
-                          key: ValueKey('${_doc.id}_${_fontSize.round()}'),
-                          textStyle: theme.textTheme.bodyLarge?.copyWith(
-                            fontSize: _fontSize,
-                            height: 1.85,
-                            color: scheme.onSurface.withValues(alpha: 0.92),
-                          ),
-                          onTapUrl: (url) async {
-                            await openExternal(url);
-                            return true;
-                          },
-                          onTapImage: _openImagePreview,
-                          customStylesBuilder: (element) {
-                            switch (element.localName) {
-                              case 'img':
-                                return {'max-width': '100%', 'height': 'auto'};
-                              case 'a':
-                                return {
-                                  'color': _hexPrimary,
-                                  'text-decoration': 'none',
-                                };
-                              case 'h1':
-                              case 'h2':
-                              case 'h3':
-                                return {
-                                  'font-weight': '700',
-                                  'line-height': '1.5',
-                                  'margin': '18px 0 8px',
-                                };
-                              case 'p':
-                                return {'margin': '0 0 14px'};
-                              case 'blockquote':
-                                return {
-                                  'margin': '14px 0',
-                                  'padding': '10px 14px',
-                                  'background-color': _hex(
-                                    scheme.surfaceContainerHighest,
-                                  ),
-                                };
-                              case 'pre':
-                                return {
-                                  'padding': '12px 14px',
-                                  'background-color': _hex(
-                                    scheme.surfaceContainerHighest,
-                                  ),
-                                };
-                              case 'code':
-                                return {
-                                  'background-color': _hex(
-                                    scheme.surfaceContainerHighest,
-                                  ),
-                                };
-                              case 'hr':
-                                return {'margin': '20px 0'};
-                              default:
-                                return null;
-                            }
-                          },
-                          customWidgetBuilder: (element) {
-                            final formula = element.attributes['data-formula']
-                                ?.trim();
-                            if (formula == null || formula.isEmpty) return null;
-                            return InlineCustomWidget(
-                              alignment: PlaceholderAlignment.middle,
-                              child: _FormulaView(
-                                formula: formula,
+                            // 大文章（例如含几百个数学公式）需要按块懒构建，
+                            // 否则所有公式会在首帧一次性解析并布局，导致打开与滑动卡顿
+                            HtmlWidget(
+                              html,
+                              renderMode: RenderMode.sliverList,
+                              key: ValueKey('${_doc.id}_${_fontSize.round()}'),
+                              textStyle: theme.textTheme.bodyLarge?.copyWith(
                                 fontSize: _fontSize,
+                                height: 1.85,
                                 color: scheme.onSurface.withValues(alpha: 0.92),
                               ),
-                            );
-                          },
-                        ),
-                        const SizedBox(height: 36),
-                        Divider(
-                          color: scheme.outlineVariant.withValues(alpha: 0.5),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '内容来自网络，版权归原作者所有',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.8,
+                              onTapUrl: (url) async {
+                                await openExternal(url);
+                                return true;
+                              },
+                              onTapImage: _openImagePreview,
+                              customStylesBuilder: (element) {
+                                switch (element.localName) {
+                                  case 'img':
+                                    return {
+                                      'max-width': '100%',
+                                      'height': 'auto',
+                                    };
+                                  case 'a':
+                                    return {
+                                      'color': _hexPrimary,
+                                      'text-decoration': 'none',
+                                    };
+                                  case 'h1':
+                                  case 'h2':
+                                  case 'h3':
+                                    return {
+                                      'font-weight': '700',
+                                      'line-height': '1.5',
+                                      'margin': '18px 0 8px',
+                                    };
+                                  case 'p':
+                                    return {'margin': '0 0 14px'};
+                                  case 'blockquote':
+                                    return {
+                                      'margin': '14px 0',
+                                      'padding': '10px 14px',
+                                      'background-color': _hex(
+                                        scheme.surfaceContainerHighest,
+                                      ),
+                                    };
+                                  case 'pre':
+                                    return {
+                                      'padding': '12px 14px',
+                                      'background-color': _hex(
+                                        scheme.surfaceContainerHighest,
+                                      ),
+                                    };
+                                  case 'code':
+                                    return {
+                                      'background-color': _hex(
+                                        scheme.surfaceContainerHighest,
+                                      ),
+                                    };
+                                  case 'hr':
+                                    return {'margin': '20px 0'};
+                                  default:
+                                    return null;
+                                }
+                              },
+                              customWidgetBuilder: (element) {
+                                final formula = element
+                                    .attributes['data-formula']
+                                    ?.trim();
+                                if (formula == null || formula.isEmpty) {
+                                  return null;
+                                }
+                                return InlineCustomWidget(
+                                  alignment: PlaceholderAlignment.middle,
+                                  child: _FormulaView(
+                                    formula: formula,
+                                    fontSize: _fontSize,
+                                    color: scheme.onSurface.withValues(
+                                      alpha: 0.92,
+                                    ),
                                   ),
-                                ),
-                              ),
+                                );
+                              },
                             ),
-                            TextButton.icon(
-                              onPressed: () => openExternal(_doc.url),
-                              icon: const Icon(
-                                Icons.open_in_new_rounded,
-                                size: 16,
+                            SliverToBoxAdapter(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const SizedBox(height: 36),
+                                  Divider(
+                                    color: scheme.outlineVariant.withValues(
+                                      alpha: 0.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '内容来自网络，版权归原作者所有',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: scheme
+                                                    .onSurfaceVariant
+                                                    .withValues(alpha: 0.8),
+                                              ),
+                                        ),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: () =>
+                                            openExternal(_doc.url),
+                                        icon: const Icon(
+                                          Icons.open_in_new_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text('查看原文'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
-                              label: const Text('查看原文'),
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ],
@@ -665,7 +727,7 @@ class _FormulaView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Math.tex(
+    final math = Math.tex(
       formula,
       mathStyle: MathStyle.text,
       textStyle: TextStyle(fontSize: fontSize, color: color),
@@ -678,5 +740,134 @@ class _FormulaView extends StatelessWidget {
         ),
       ),
     );
+    // 手机窄屏上长公式（矩阵、多行推导）会超出正文宽度被裁切；
+    // 按可用宽度等比缩小，保证完整可见。
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.center,
+      child: math,
+    );
+  }
+}
+
+const Set<String> _readerBlockTags = {
+  'p',
+  'section',
+  'div',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'li',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'td',
+  'th',
+  'blockquote',
+  'pre',
+  'figure',
+  'figcaption',
+  'hr',
+  'img',
+  'br',
+};
+
+Map<String, String> _parseInlineStyle(String? raw) {
+  final result = <String, String>{};
+  if (raw == null || raw.isEmpty) return result;
+  for (final declaration in raw.split(';')) {
+    final index = declaration.indexOf(':');
+    if (index <= 0) continue;
+    final name = declaration.substring(0, index).trim().toLowerCase();
+    final value = declaration.substring(index + 1).trim();
+    if (name.isEmpty || value.isEmpty) continue;
+    result[name] = value;
+  }
+  return result;
+}
+
+bool _isTransparentColor(String value) {
+  final lower = value.replaceAll(' ', '').toLowerCase();
+  return lower == 'transparent' ||
+      lower == 'rgba(0,0,0,0)' ||
+      lower == 'rgb(0,0,0,0)' ||
+      lower == '#00000000';
+}
+
+bool _isBlockishInlineWrapper(dom.Element element) {
+  if (element.localName != 'span') return false;
+  return element.children.any(
+    (child) =>
+        _readerBlockTags.contains(child.localName) ||
+        _isBlockishInlineWrapper(child),
+  );
+}
+
+bool _canFlattenSection(dom.Element section) {
+  final style = _parseInlineStyle(section.attributes['style']);
+  final background = style['background-color'];
+  if (background != null && !_isTransparentColor(background)) return false;
+  if (section.children.length < 8) return false;
+  for (final node in section.nodes) {
+    if (node is dom.Text) {
+      if (node.text.trim().isNotEmpty) return false;
+    } else if (node is dom.Element) {
+      if (!_readerBlockTags.contains(node.localName) &&
+          !_isBlockishInlineWrapper(node)) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// 把微信文章里包裹整篇内容的多层 `<section>` 拆成一系列顶层段落块。
+///
+/// 配合 `RenderMode.sliverList` 懒构建：阅读页只解析并布局视口附近的段落，
+/// 几百个数学公式不会再在打开时一次性创建，显著降低首帧与滚动开销。
+String _prepareReaderHtml(String raw) {
+  if (raw.trim().isEmpty || !raw.contains('<section')) return raw;
+  try {
+    final document = html_parser.parse('<div id="antrss-reader-root">$raw</div>');
+    final root = document.querySelector('#antrss-reader-root');
+    if (root == null) return raw;
+    var changed = false;
+    final sections = root
+        .querySelectorAll('section')
+        .toList()
+        .reversed
+        .toList();
+    for (final section in sections) {
+      if (!_canFlattenSection(section)) continue;
+      final parent = section.parentNode;
+      if (parent == null) continue;
+      final wrapperStyle = _parseInlineStyle(section.attributes['style'])
+        ..remove('background-color');
+      for (final child in section.children.toList()) {
+        if (wrapperStyle.isNotEmpty) {
+          final merged = <String, String>{
+            ...wrapperStyle,
+            ..._parseInlineStyle(child.attributes['style']),
+          };
+          child.attributes['style'] = merged.entries
+              .map((entry) => '${entry.key}:${entry.value}')
+              .join(';');
+        }
+        parent.insertBefore(child, section);
+      }
+      section.remove();
+      changed = true;
+    }
+    return changed ? root.innerHtml : raw;
+  } catch (_) {
+    return raw;
   }
 }
